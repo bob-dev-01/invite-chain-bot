@@ -239,6 +239,7 @@ invite-chain-bot/
 │   └── workflows/
 │       ├── ci.yml                 # Ruff, pytest, sam validate — для pull request
 │       └── deploy.yml             # Те же проверки, затем деплой — для main
+├── docs/                          # Инструкции пользователя и админа
 ├── infra/
 │   ├── bootstrap.yaml             # Разово: OIDC, роли, S3 для артефактов, бюджет
 │   └── template.yaml              # AWS SAM: 3 Lambda, Function URL, 4 таблицы, Scheduler
