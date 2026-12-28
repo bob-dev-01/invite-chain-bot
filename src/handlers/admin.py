@@ -1,12 +1,13 @@
-"""Commands for ADMIN_IDS. For everyone else these commands look unknown."""
+"""Commands for admins. For everyone else these commands look unknown."""
 
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command, CommandObject
-from aiogram.types import CallbackQuery, Message, Update
+from aiogram.types import CallbackQuery, Message, TelegramObject, Update
 
 import keyboards
 import texts
+from commands import set_menu
 from handlers.common import acknowledge
 from models import MAX_CODE_LENGTH, CodeLength, User, from_iso
 from services.invite_service import InviteService, Outcome, SubmitReport
@@ -16,7 +17,12 @@ MAX_CODES = 300
 MAX_FILE_BYTES = 256 * 1024
 
 
-async def overview(message: Message, user: User, service: InviteService) -> None:
+async def only_admins(event: TelegramObject, is_admin: bool) -> bool:
+    return is_admin
+
+
+async def overview(message: Message, user: User, service: InviteService, bot: Bot) -> None:
+    await set_menu(bot, user.user_id, is_admin=True)
     await service.notify(user.user_id, texts.ADMIN_HELP)
     await show_stats(message, user, service)
 
@@ -120,6 +126,48 @@ async def code_length(
     await service.notify(user.user_id, texts.code_length(service.repo.get_code_length()))
 
 
+async def _find_one(reference: str, user: User, service: InviteService) -> User | None:
+    """The only user matching an ID or @username; None if an error was reported."""
+    found = service.find_users(reference)
+    if len(found) == 1:
+        return found[0]
+    await service.notify(user.user_id, texts.ambiguous(found) if found else texts.NOT_FOUND)
+    return None
+
+
+async def list_admins(message: Message, user: User, service: InviteService) -> None:
+    owners = service.settings.admin_ids
+    rows = [
+        (service.repo.get_user(admin_id), admin_id, admin_id in owners)
+        for admin_id in sorted(service.admin_ids())
+    ]
+    await service.notify(user.user_id, texts.admins(rows))
+
+
+async def change_admin(
+    message: Message, command: CommandObject, user: User, service: InviteService, bot: Bot
+) -> None:
+    """/admin_grant and /admin_revoke."""
+    args = (command.args or "").split()
+    if len(args) != 1:
+        await service.notify(user.user_id, texts.usage(command.command))
+        return
+    target = await _find_one(args[0], user, service)
+    if target is None:
+        return
+    grant = command.command == "admin_grant"
+    if grant:
+        done = await service.grant_admin(target.user_id)
+    else:
+        done = await service.revoke_admin(target.user_id)
+    if done:
+        await set_menu(bot, target.user_id, is_admin=grant)
+        await list_admins(message, user, service)
+    else:
+        text = texts.GRANT_REFUSED if grant else texts.REVOKE_REFUSED
+        await service.notify(user.user_id, text)
+
+
 async def moderate(
     message: Message, command: CommandObject, user: User, service: InviteService
 ) -> None:
@@ -136,13 +184,10 @@ async def moderate(
     if len(args) != 1:
         await service.notify(user.user_id, texts.usage(name, extra))
         return
-    found = service.find_users(args[0])
-    if len(found) != 1:
-        text = texts.ambiguous(found) if found else texts.NOT_FOUND
-        await service.notify(user.user_id, text)
+    found = await _find_one(args[0], user, service)
+    if found is None:
         return
-
-    target = found[0].user_id
+    target = found.user_id
     if name == "admin_replace":
         done = await service.replace_by_admin(target)
     elif name == "admin_forgive":
@@ -153,7 +198,7 @@ async def moderate(
         done = service.ban(target)
     else:
         done = service.unban(target) is not None
-    fresh = service.repo.get_user(target) or found[0]
+    fresh = service.repo.get_user(target) or found
     await service.notify(user.user_id, texts.user_now(fresh) if done else texts.refused(fresh))
 
 
@@ -179,15 +224,17 @@ async def ban_button(callback: CallbackQuery, user: User, service: InviteService
     await service.notify(user.user_id, f"{person}: {result}")
 
 
-def create_router(admin_ids: frozenset[int]) -> Router:
+def create_router() -> Router:
     router = Router(name="admin")
-    router.message.filter(F.from_user.id.in_(admin_ids))
-    router.callback_query.filter(F.from_user.id.in_(admin_ids))
+    router.message.filter(only_admins)
+    router.callback_query.filter(only_admins)
     router.message.register(overview, Command("admin"))
     router.message.register(show_stats, Command("admin_stats"))
     router.message.register(add_codes, Command("admin_add"))
     router.message.register(import_used, Command("admin_import_used"))
     router.message.register(code_length, Command("admin_code_length"))
+    router.message.register(list_admins, Command("admin_list"))
+    router.message.register(change_admin, Command("admin_grant", "admin_revoke"))
     router.message.register(list_debtors, Command("admin_debtors"))
     router.message.register(
         moderate,

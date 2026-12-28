@@ -15,6 +15,7 @@ from repositories.base import Changes, Conflict
 WAITING = "WAITING"
 AVAILABLE = "AVAILABLE"
 CODE_LENGTH_KEY = "config#code_length"
+ADMINS_KEY = "config#admins"
 
 _CONFLICT_REASONS = {"ConditionalCheckFailed", "TransactionConflict"}
 _THROTTLE_REASONS = {"ThrottlingError", "ProvisionedThroughputExceeded"}
@@ -210,6 +211,28 @@ class DynamoRepository:
     def set_code_length(self, length: CodeLength) -> None:
         item = {"key": CODE_LENGTH_KEY} | length.model_dump()
         self._db.put_item(TableName=self._state, Item=_pack(item))
+
+    def get_added_admins(self) -> frozenset[int]:
+        item = self._get(self._state, {"key": ADMINS_KEY}) or {}
+        return frozenset(int(user_id) for user_id in item.get("user_ids", []))
+
+    def change_added_admins(self, add: int | None = None, remove: int | None = None) -> None:
+        item = self._get(self._state, {"key": ADMINS_KEY}) or {}
+        version = item.get("version", 0)
+        current = {int(user_id) for user_id in item.get("user_ids", [])}
+        updated = (current | {add}) - {None, remove}
+        try:
+            self._db.put_item(
+                TableName=self._state,
+                Item=_pack(
+                    {"key": ADMINS_KEY, "user_ids": sorted(updated), "version": version + 1}
+                ),
+                ConditionExpression="attribute_not_exists(#v) OR #v = :v",
+                ExpressionAttributeNames={"#v": "version"},
+                ExpressionAttributeValues=_pack({":v": version}),
+            )
+        except self._db.exceptions.ConditionalCheckFailedException as error:
+            raise Conflict from error
 
     # --- short-lived state ---
 

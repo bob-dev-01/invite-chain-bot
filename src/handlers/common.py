@@ -51,4 +51,5 @@ class AccessMiddleware(BaseMiddleware):
             await self._service.notify(user.user_id, texts.BANNED)
             return None
         data["user"] = user
+        data["is_admin"] = user.user_id in self._service.admin_ids()
         return await handler(event, data)

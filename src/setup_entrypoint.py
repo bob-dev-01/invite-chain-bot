@@ -3,14 +3,8 @@
 import os
 from typing import Any
 
-from aiogram.types import BotCommand
-
 from app import App, event_loop, get_app
-
-COMMANDS = [
-    BotCommand(command="start", description="Правила и меню"),
-    BotCommand(command="return", description="Вернуть инвайт-код"),
-]
+from commands import USER_COMMANDS, set_menu
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, str]:
@@ -24,5 +18,7 @@ async def configure(app: App, url: str) -> dict[str, str]:
         allowed_updates=["message", "callback_query"],
         max_connections=5,
     )
-    await app.bot.set_my_commands(COMMANDS)
+    await app.bot.set_my_commands(USER_COMMANDS)
+    for admin_id in app.service.admin_ids():
+        await set_menu(app.bot, admin_id, is_admin=True)
     return {"status": "ok"}

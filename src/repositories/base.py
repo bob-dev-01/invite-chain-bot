@@ -58,6 +58,12 @@ class Repository(Protocol):
 
     def set_code_length(self, length: CodeLength) -> None: ...
 
+    def get_added_admins(self) -> frozenset[int]:
+        """Admins appointed from the chat, without the owners from ADMIN_IDS."""
+
+    def change_added_admins(self, add: int | None = None, remove: int | None = None) -> None:
+        """Raise Conflict if the list was changed by someone else at the same time."""
+
     def is_update_done(self, update_id: int) -> bool: ...
 
     def mark_update_done(self, update_id: int, expires_at: int) -> None: ...

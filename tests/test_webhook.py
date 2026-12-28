@@ -8,7 +8,7 @@ import boto3
 import pytest
 from aiogram.client.session.base import BaseSession
 from aiogram.exceptions import TelegramForbiddenError
-from aiogram.methods import AnswerCallbackQuery, SendMessage
+from aiogram.methods import AnswerCallbackQuery, DeleteMyCommands, SendMessage, SetMyCommands
 from botocore.exceptions import EndpointConnectionError
 from pydantic import SecretStr
 
@@ -204,6 +204,42 @@ async def test_code_length_command(chat, command, expected):
     assert expected in (await chat.say(ADMIN, "/admin_code_length"))[-1]
 
 
+async def test_grant_and_revoke_admin(chat):
+    await chat.say(10, "/start")
+    assert "Админы" in (await chat.say(ADMIN, "/admin_grant 10"))[0]
+    assert texts.ADMIN_GRANTED in [m.text for m in chat.sent() if m.chat_id == 10]
+    menu = next(call for call in chat.session.calls if isinstance(call, SetMyCommands))
+    assert menu.scope.chat_id == 10
+    assert "admin_grant" in {command.command for command in menu.commands}
+
+    assert "Команды админа" in (await chat.say(10, "/admin"))[0]
+    assert await chat.say(ADMIN, "/admin_grant 10") == [texts.GRANT_REFUSED]
+    assert "Не выполнено" in (await chat.say(ADMIN, "/admin_ban 10"))[0]
+    assert await chat.say(10, f"/admin_revoke {ADMIN}") == [texts.REVOKE_REFUSED]  # the owner
+
+    await chat.say(ADMIN, "/admin_revoke @nobody")
+    assert chat.app.service.admin_ids() == {ADMIN, 10}
+    await chat.say(ADMIN, "/admin_revoke 10")
+    assert any(isinstance(call, DeleteMyCommands) for call in chat.session.calls)
+    assert await chat.say(10, "/admin") == [texts.MENU_HINT]
+
+
+async def test_grant_needs_a_known_user_who_is_not_banned(chat):
+    assert await chat.say(ADMIN, "/admin_grant 99") == [texts.NOT_FOUND]
+    await chat.say(10, "/start")
+    await chat.say(ADMIN, "/admin_ban 10")
+    assert await chat.say(ADMIN, "/admin_grant 10") == [texts.GRANT_REFUSED]
+
+
+async def test_added_admin_receives_alerts(chat):
+    await chat.say(10, "/start")
+    await chat.say(ADMIN, "/admin_grant 10")
+    await chat.say(ADMIN, "/admin_add aaaa01")
+    await chat.say(20, texts.BTN_GET)
+    await chat.press(20, "broken:aaaa01")
+    assert {m.chat_id for m in chat.sent() if "Код не сработал" in m.text} == {ADMIN, 10}
+
+
 @pytest.mark.parametrize("command", ["/admin_add", "/admin_import_used"])
 async def test_codes_from_file(chat, monkeypatch, command):
     async def download(document):
@@ -254,6 +290,10 @@ async def test_setup_registers_webhook(chat):
     webhook = chat.session.calls[0]
     assert (webhook.url, webhook.secret_token) == ("https://example.test/", SECRET)
     assert webhook.allowed_updates == ["message", "callback_query"]
+    public, private = [c for c in chat.session.calls if isinstance(c, SetMyCommands)]
+    assert public.scope is None
+    assert not any("admin" in command.command for command in public.commands)
+    assert private.scope.chat_id == ADMIN
 
 
 def test_longest_code_fits_callback_data():

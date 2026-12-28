@@ -112,7 +112,7 @@ class InviteService:
         return delivery
 
     async def _alert_admins(self, text: str, keyboard: Keyboard = None) -> None:
-        for admin_id in self.settings.admin_ids:
+        for admin_id in sorted(self.admin_ids()):
             if await self.notifier.send(admin_id, text, keyboard) is not Delivery.OK:
                 log.warning("Admin %s did not receive an alert", admin_id)
 
@@ -393,7 +393,7 @@ class InviteService:
             texts.broken_alert(
                 code, self._existing(reporter_id), author, code.submitted_by, broken, replaced
             ),
-            keyboards.broken_alert(code, reporter_id, self.settings.admin_ids),
+            keyboards.broken_alert(code, reporter_id, self.admin_ids()),
         )
 
     async def replace_by_admin(self, user_id: int) -> bool:
@@ -445,6 +445,27 @@ class InviteService:
             await self.notify(author.user_id, texts.debt_returned(value, debt))
         return True
 
+    # --- admins ---
+
+    def admin_ids(self) -> frozenset[int]:
+        """Owners from ADMIN_IDS plus admins appointed from the chat."""
+        return self.settings.admin_ids | self.repo.get_added_admins()
+
+    async def grant_admin(self, user_id: int) -> bool:
+        if self._existing(user_id).status is UserStatus.BANNED or user_id in self.admin_ids():
+            return False
+        self._retry(lambda: self.repo.change_added_admins(add=user_id))
+        await self.notify(user_id, texts.ADMIN_GRANTED)
+        return True
+
+    async def revoke_admin(self, user_id: int) -> bool:
+        """Owners cannot be removed from the chat, so the bot never loses its last admin."""
+        if user_id in self.settings.admin_ids or user_id not in self.admin_ids():
+            return False
+        self._retry(lambda: self.repo.change_added_admins(remove=user_id))
+        await self.notify(user_id, texts.ADMIN_REVOKED)
+        return True
+
     # --- moderation ---
 
     def _start_debt(self, user: User) -> None:
@@ -480,7 +501,7 @@ class InviteService:
         return True
 
     def ban(self, user_id: int) -> bool:
-        if user_id in self.settings.admin_ids:
+        if user_id in self.admin_ids():
             return False
 
         def attempt() -> bool:

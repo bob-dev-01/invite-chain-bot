@@ -27,10 +27,14 @@ TOO_MANY_CODES = "Слишком много кодов. Пришлите не б
 DEBT_FORGIVEN = "Ваш долг списан. Больше ничего возвращать не нужно."
 REPLACED_BY_ADMIN = "Админ одобрил замену кода. Новый код придёт в этот чат."
 DONE = "Готово."
-NOT_FOUND = "Пользователь не найден."
+NOT_FOUND = "Пользователь не найден. Он должен хотя бы раз написать боту."
 FILE_TOO_BIG = "Файл слишком большой. Максимум 256 КБ."
 FILE_UNREADABLE = "Не удалось прочитать файл. Нужен .txt в кодировке UTF-8."
 TOO_MANY_ADMIN_CODES = "Слишком много кодов. За один раз можно загрузить не больше 300."
+ADMIN_GRANTED = "Вас назначили админом бота. Список команд: /admin"
+ADMIN_REVOKED = "Вы больше не админ бота."
+GRANT_REFUSED = "Не выполнено: пользователь уже админ или забанен."
+REVOKE_REFUSED = "Не выполнено: пользователь не админ или это владелец (его меняют только в AWS)."
 NO_DEBTORS = "Должников нет."
 PENALIZE_REFUSED = (
     "Не выполнено: долг за этот код уже возвращён, либо код не был засчитан или не помечен битым."
@@ -59,7 +63,10 @@ ADMIN_HELP = """<b>Команды админа</b>
 /admin_forgive &lt;id | @user&gt; — списать долг
 /admin_redebt &lt;id | @user&gt; [1|2] — установить долг
 /admin_ban &lt;id | @user&gt; — забанить
-/admin_unban &lt;id | @user&gt; — разбанить"""
+/admin_unban &lt;id | @user&gt; — разбанить
+/admin_list — список админов
+/admin_grant &lt;id | @user&gt; — назначить админа
+/admin_revoke &lt;id | @user&gt; — снять админа"""
 
 
 def plural(number: int, one: str, few: str, many: str) -> str:
@@ -148,6 +155,11 @@ def person(user: User | None, user_id: int) -> str:
         return f"<code>{user_id}</code>"
     name = f"@{escape(user.username)}" if user.username else escape(user.full_name)
     return f"{name} (<code>{user_id}</code>)"
+
+
+def admins(rows: list[tuple[User | None, int, bool]]) -> str:
+    lines = [person(user, uid) + (" — владелец" if owner else "") for user, uid, owner in rows]
+    return "\n".join(["<b>Админы</b>", *lines])
 
 
 def broken_alert(

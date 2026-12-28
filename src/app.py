@@ -41,7 +41,7 @@ def assemble(bot: Bot, repo: Repository, settings: Settings, secrets: Secrets) -
     access = AccessMiddleware(service)
     dispatcher.message.outer_middleware(access)
     dispatcher.callback_query.outer_middleware(access)
-    dispatcher.include_routers(admin.create_router(settings.admin_ids), user.create_router())
+    dispatcher.include_routers(admin.create_router(), user.create_router())
     return App(bot, dispatcher, service, secrets)
 
 
