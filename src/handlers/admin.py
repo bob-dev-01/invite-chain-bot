@@ -8,7 +8,7 @@ from aiogram.types import CallbackQuery, Message, Update
 import keyboards
 import texts
 from handlers.common import acknowledge
-from models import User, from_iso
+from models import MAX_CODE_LENGTH, CodeLength, User, from_iso
 from services.invite_service import InviteService, Outcome, SubmitReport
 
 PAGE_SIZE = 15
@@ -107,6 +107,19 @@ async def list_debtors(
     await service.notify(user.user_id, texts.debtors(rows, page, pages))
 
 
+async def code_length(
+    message: Message, command: CommandObject, user: User, service: InviteService
+) -> None:
+    """Show the accepted code length, or change it when one or two numbers are given."""
+    args = (command.args or "").split()
+    if len(args) in (1, 2) and all(arg.isdecimal() for arg in args):
+        minimum, maximum = int(args[0]), int(args[-1])
+        if 1 <= minimum <= maximum <= MAX_CODE_LENGTH:
+            service.repo.set_code_length(CodeLength(minimum=minimum, maximum=maximum))
+            await service.notify(user.user_id, texts.DONE)
+    await service.notify(user.user_id, texts.code_length(service.repo.get_code_length()))
+
+
 async def moderate(
     message: Message, command: CommandObject, user: User, service: InviteService
 ) -> None:
@@ -174,6 +187,7 @@ def create_router(admin_ids: frozenset[int]) -> Router:
     router.message.register(show_stats, Command("admin_stats"))
     router.message.register(add_codes, Command("admin_add"))
     router.message.register(import_used, Command("admin_import_used"))
+    router.message.register(code_length, Command("admin_code_length"))
     router.message.register(list_debtors, Command("admin_debtors"))
     router.message.register(
         moderate,

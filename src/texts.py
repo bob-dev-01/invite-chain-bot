@@ -2,7 +2,7 @@
 
 from html import escape
 
-from models import Code, CodeStatus, User, UserStatus
+from models import MAX_CODE_LENGTH, Code, CodeLength, CodeStatus, User, UserStatus
 
 BTN_GET = "🎟 Получить инвайт"
 BTN_RETURN = "📤 Вернуть инвайт"
@@ -54,6 +54,7 @@ ADMIN_HELP = """<b>Команды админа</b>
 /admin_add — загрузить свободные коды (списком или .txt)
 /admin_import_used — загрузить уже использованные коды
 /admin_debtors [страница] — должники
+/admin_code_length [мин макс] — допустимая длина кода
 /admin_replace &lt;id | @user&gt; — заменить код вручную
 /admin_forgive &lt;id | @user&gt; — списать долг
 /admin_redebt &lt;id | @user&gt; [1|2] — установить долг
@@ -192,6 +193,15 @@ def debtors(rows: list[tuple[User, int]], page: int, pages: int) -> str:
             f"{person(user, user.user_id)} — долг {codes(user.debt_count)}, {age}{blocked}"
         )
     return "\n".join(lines)
+
+
+def code_length(length: CodeLength) -> str:
+    return (
+        f"Бот принимает коды из латинских букв и цифр длиной от {length.minimum} "
+        f"до {length.maximum}.\n"
+        "Изменить: /admin_code_length 8 12\n"
+        f"Для точной длины укажите одно число. Допустимо от 1 до {MAX_CODE_LENGTH}."
+    )
 
 
 def penalized(code: str) -> str:

@@ -6,7 +6,6 @@ between, the commit raises Conflict and the whole decision is made again.
 
 import logging
 import random
-import re
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -74,7 +73,6 @@ class InviteService:
         self.notifier = notifier
         self.settings = settings
         self.clock = clock
-        self._pattern = re.compile(settings.code_pattern)
 
     # --- helpers ---
 
@@ -273,11 +271,15 @@ class InviteService:
     ) -> SubmitReport:
         report = SubmitReport()
         seen: set[str] = set()
+        length = self.repo.get_code_length()
         for value in _clean(raw_lines):
             if value in seen:
                 report.lines.append((value, Outcome.DUPLICATE))
                 continue
             seen.add(value)
+            if not length.accepts(value):
+                report.lines.append((value, Outcome.INVALID))
+                continue
             outcome, credited = self._submit_one(user_id, value, update_id)
             report.lines.append((value, outcome))
             report.credited += credited
@@ -286,9 +288,6 @@ class InviteService:
         return report
 
     def _submit_one(self, user_id: int, value: str, update_id: int) -> tuple[Outcome, bool]:
-        if not self._pattern.fullmatch(value):
-            return Outcome.INVALID, False
-
         def attempt() -> tuple[Outcome, bool]:
             existing = self.repo.get_code(value)
             if existing:
@@ -317,8 +316,9 @@ class InviteService:
     def import_used(self, admin_id: int, raw_lines: Iterable[str], update_id: int) -> SubmitReport:
         """Store codes that were used before the bot existed, so nobody can return them."""
         report = SubmitReport()
+        length = self.repo.get_code_length()
         for value in _clean(raw_lines):
-            if not self._pattern.fullmatch(value):
+            if not length.accepts(value):
                 report.lines.append((value, Outcome.INVALID))
                 continue
             code = Code(

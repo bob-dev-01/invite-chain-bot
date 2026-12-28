@@ -68,6 +68,21 @@ class Code(BaseModel):
         return f"{self.created_at}#{self.code_normalized}"
 
 
+# callback_data is limited to 64 bytes and the longest prefix is "penalize:".
+MAX_CODE_LENGTH = 48
+
+
+class CodeLength(BaseModel):
+    """Accepted length of a code; admins can change it from the chat."""
+
+    minimum: int = 4
+    maximum: int = MAX_CODE_LENGTH
+
+    def accepts(self, code: str) -> bool:
+        valid_characters = code.isascii() and code.isalnum()
+        return valid_characters and self.minimum <= len(code) <= self.maximum
+
+
 class Waiting(BaseModel):
     position: str
     user_id: int

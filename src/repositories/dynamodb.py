@@ -9,11 +9,12 @@ from typing import Any
 from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
 from botocore.exceptions import ClientError
 
-from models import Available, Code, User, UserStatus, Waiting
+from models import Available, Code, CodeLength, User, UserStatus, Waiting
 from repositories.base import Changes, Conflict
 
 WAITING = "WAITING"
 AVAILABLE = "AVAILABLE"
+CODE_LENGTH_KEY = "config#code_length"
 
 _CONFLICT_REASONS = {"ConditionalCheckFailed", "TransactionConflict"}
 _THROTTLE_REASONS = {"ThrottlingError", "ProvisionedThroughputExceeded"}
@@ -200,6 +201,15 @@ class DynamoRepository:
         for page in self._pages("scan", TableName=self._codes):
             for item in page["Items"]:
                 yield Code(**_unpack(item))
+
+    # --- settings (stored without expires_at, so TTL never removes them) ---
+
+    def get_code_length(self) -> CodeLength:
+        return CodeLength(**(self._get(self._state, {"key": CODE_LENGTH_KEY}) or {}))
+
+    def set_code_length(self, length: CodeLength) -> None:
+        item = {"key": CODE_LENGTH_KEY} | length.model_dump()
+        self._db.put_item(TableName=self._state, Item=_pack(item))
 
     # --- short-lived state ---
 

@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from models import Available, Code, User, UserStatus, Waiting
+from models import Available, Code, CodeLength, User, UserStatus, Waiting
 
 
 class Conflict(Exception):
@@ -52,6 +52,11 @@ class Repository(Protocol):
     def count_users(self) -> dict[UserStatus, int]: ...
 
     def iter_codes(self) -> Iterator[Code]: ...
+
+    def get_code_length(self) -> CodeLength:
+        """The saved setting, or the default one."""
+
+    def set_code_length(self, length: CodeLength) -> None: ...
 
     def is_update_done(self, update_id: int) -> bool: ...
 

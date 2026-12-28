@@ -1,7 +1,7 @@
 import pytest
 
 from conftest import ADMIN
-from models import CodeStatus, UserStatus
+from models import CodeLength, CodeStatus, UserStatus
 from repositories.base import Changes, Conflict
 from services.invite_service import Outcome, ReportOutcome
 from services.notifier import Delivery
@@ -192,11 +192,22 @@ async def test_same_code_twice_in_one_message_counts_once(world):
     assert world.user(10).debt_count == 1
 
 
-@pytest.mark.parametrize("value", ["abc", "a" * 17, "with space", "привет1", "abc-123"])
+@pytest.mark.parametrize("value", ["abc", "a" * 49, "with space", "привет1", "abc-123", "code²"])
 async def test_invalid_format_is_rejected(world, value):
     world.join(10)
     report = await world.give(10, value)
     assert report.count(Outcome.INVALID) == 1
+
+
+async def test_admin_can_narrow_the_code_length(service, world):
+    world.join(10)
+    service.repo.set_code_length(CodeLength(minimum=8, maximum=8))
+    report = await world.give(10, "a" * 7, "a" * 8, "a" * 9)
+    assert [outcome for _, outcome in report.lines] == [
+        Outcome.INVALID,
+        Outcome.ACCEPTED,
+        Outcome.INVALID,
+    ]
 
 
 async def test_redelivered_message_is_not_counted_twice(service, world):

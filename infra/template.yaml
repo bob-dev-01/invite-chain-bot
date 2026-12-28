@@ -20,7 +20,6 @@ Globals:
       Variables:
         TABLE_PREFIX: !Ref AWS::StackName
         SSM_PREFIX: /invite-chain-bot/prod
-        CODE_PATTERN: "^[a-z0-9]{6,16}$"
         GRACE_PERIOD_HOURS: "24"
         REPORT_WINDOW_HOURS: "24"
         MAX_AUTO_REPLACEMENTS: "1"

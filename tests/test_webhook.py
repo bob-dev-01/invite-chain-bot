@@ -10,14 +10,14 @@ from aiogram.client.session.base import BaseSession
 from aiogram.exceptions import TelegramForbiddenError
 from aiogram.methods import AnswerCallbackQuery, SendMessage
 from botocore.exceptions import EndpointConnectionError
-from pydantic import SecretStr, ValidationError
+from pydantic import SecretStr
 
 import app as app_module
 import keyboards
 import texts
 from config import Secrets, Settings, load_parameters, load_settings
 from conftest import ADMIN
-from models import CodeStatus, UserStatus
+from models import MAX_CODE_LENGTH, CodeStatus, UserStatus
 from setup_entrypoint import configure
 from webhook_entrypoint import process
 
@@ -188,6 +188,22 @@ async def test_admin_commands(chat, command, expected):
     assert expected in (await chat.say(ADMIN, command))[0]
 
 
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("/admin_code_length", "от 4 до 48"),
+        ("/admin_code_length 8 12", "от 8 до 12"),
+        ("/admin_code_length 10", "от 10 до 10"),
+        ("/admin_code_length 12 8", "от 4 до 48"),
+        ("/admin_code_length 1 49", "от 4 до 48"),
+        ("/admin_code_length abc", "от 4 до 48"),
+    ],
+)
+async def test_code_length_command(chat, command, expected):
+    assert expected in (await chat.say(ADMIN, command))[-1]
+    assert expected in (await chat.say(ADMIN, "/admin_code_length"))[-1]
+
+
 @pytest.mark.parametrize("command", ["/admin_add", "/admin_import_used"])
 async def test_codes_from_file(chat, monkeypatch, command):
     async def download(document):
@@ -241,10 +257,8 @@ async def test_setup_registers_webhook(chat):
 
 
 def test_longest_code_fits_callback_data():
-    longest = max(keyboards.CB_BROKEN, keyboards.CB_PENALIZE, key=len) + "a" * 48
+    longest = max(keyboards.CB_BROKEN, keyboards.CB_PENALIZE, key=len) + "a" * MAX_CODE_LENGTH
     assert len(longest.encode()) <= 64
-    with pytest.raises(ValidationError):
-        Settings(admin_ids=frozenset(), code_pattern="^[a-z]+$")
 
 
 def test_settings_and_secrets(repo):
