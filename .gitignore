@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.aws-sam/
+samconfig.local.toml
+*.csv
+*.xlsx
+*.webp
+.claude/settings.local.json
