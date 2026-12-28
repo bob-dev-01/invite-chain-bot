@@ -1,0 +1,70 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: checks
+    # Skipped until infra/bootstrap.yaml is deployed and its outputs are saved as variables.
+    if: github.ref == 'refs/heads/main' && vars.AWS_DEPLOY_ROLE_ARN != ''
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ap-south-1
+      STACK: invite-chain-bot-app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv tool install aws-sam-cli
+      - run: sam build --template infra/template.yaml
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Deploy stack
+        env:
+          BUCKET: ${{ vars.AWS_ARTIFACT_BUCKET }}
+          EXECUTION_ROLE: ${{ vars.AWS_EXECUTION_ROLE_ARN }}
+          BOUNDARY: ${{ vars.AWS_BOUNDARY_ARN }}
+        run: |
+          sam deploy \
+            --stack-name "$STACK" \
+            --s3-bucket "$BUCKET" --s3-prefix "$STACK" \
+            --role-arn "$EXECUTION_ROLE" \
+            --capabilities CAPABILITY_IAM CAPABILITY_NAMED_IAM \
+            --parameter-overrides "PermissionsBoundaryArn=$BOUNDARY" \
+            --no-confirm-changeset --no-fail-on-empty-changeset
+      - name: Register webhook
+        run: |
+          aws lambda invoke --function-name "$STACK-setup" result.json > meta.json
+          cat meta.json result.json
+          jq -e '.FunctionError == null' meta.json > /dev/null
+      - name: Webhook rejects requests without the secret
+        run: |
+          url=$(aws cloudformation describe-stacks --stack-name "$STACK" \
+            --query "Stacks[0].Outputs[?OutputKey=='WebhookUrl'].OutputValue" --output text)
+          status=$(curl -s -o /dev/null -w '%{http_code}' --retry 3 -X POST "$url" -d '{}')
+          echo "HTTP $status"
+          test "$status" = 401

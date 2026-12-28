@@ -1,0 +1,194 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Invite Chain Bot
+
+# Capacity: 4 tables + 2 indexes, 4 RCU / 4 WCU each = 24 of the 25 always-free units.
+
+Parameters:
+  PermissionsBoundaryArn:
+    Type: String
+    Description: Boundary created by bootstrap.yaml, required for every role in this stack
+
+Globals:
+  Function:
+    Runtime: python3.13
+    Architectures: [arm64]
+    CodeUri: ../src
+    MemorySize: 512
+    PermissionsBoundary: !Ref PermissionsBoundaryArn
+    Environment:
+      Variables:
+        TABLE_PREFIX: !Ref AWS::StackName
+        SSM_PREFIX: /invite-chain-bot/prod
+        CODE_PATTERN: "^[a-z0-9]{6,16}$"
+        GRACE_PERIOD_HOURS: "24"
+        REPORT_WINDOW_HOURS: "24"
+        MAX_AUTO_REPLACEMENTS: "1"
+
+Resources:
+  UsersTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub "${AWS::StackName}-users"
+      BillingMode: PROVISIONED
+      ProvisionedThroughput: {ReadCapacityUnits: 4, WriteCapacityUnits: 4}
+      DeletionProtectionEnabled: true
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+      AttributeDefinitions:
+        - {AttributeName: user_id, AttributeType: N}
+        - {AttributeName: status, AttributeType: S}
+        - {AttributeName: debt_since, AttributeType: S}
+        - {AttributeName: username, AttributeType: S}
+      KeySchema:
+        - {AttributeName: user_id, KeyType: HASH}
+      GlobalSecondaryIndexes:
+        - IndexName: status-debt_since-index
+          KeySchema:
+            - {AttributeName: status, KeyType: HASH}
+            - {AttributeName: debt_since, KeyType: RANGE}
+          Projection: {ProjectionType: ALL}
+          ProvisionedThroughput: {ReadCapacityUnits: 4, WriteCapacityUnits: 4}
+        - IndexName: username-index
+          KeySchema:
+            - {AttributeName: username, KeyType: HASH}
+          Projection: {ProjectionType: KEYS_ONLY}
+          ProvisionedThroughput: {ReadCapacityUnits: 4, WriteCapacityUnits: 4}
+
+  CodesTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub "${AWS::StackName}-codes"
+      BillingMode: PROVISIONED
+      ProvisionedThroughput: {ReadCapacityUnits: 4, WriteCapacityUnits: 4}
+      DeletionProtectionEnabled: true
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+      AttributeDefinitions:
+        - {AttributeName: code_normalized, AttributeType: S}
+      KeySchema:
+        - {AttributeName: code_normalized, KeyType: HASH}
+
+  QueueTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub "${AWS::StackName}-queue"
+      BillingMode: PROVISIONED
+      ProvisionedThroughput: {ReadCapacityUnits: 4, WriteCapacityUnits: 4}
+      DeletionProtectionEnabled: true
+      AttributeDefinitions:
+        - {AttributeName: queue_name, AttributeType: S}
+        - {AttributeName: position, AttributeType: S}
+      KeySchema:
+        - {AttributeName: queue_name, KeyType: HASH}
+        - {AttributeName: position, KeyType: RANGE}
+
+  BotStateTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      TableName: !Sub "${AWS::StackName}-bot-state"
+      BillingMode: PROVISIONED
+      ProvisionedThroughput: {ReadCapacityUnits: 4, WriteCapacityUnits: 4}
+      TimeToLiveSpecification: {AttributeName: expires_at, Enabled: true}
+      AttributeDefinitions:
+        - {AttributeName: key, AttributeType: S}
+      KeySchema:
+        - {AttributeName: key, KeyType: HASH}
+
+  DataPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub "${AWS::StackName}-data"
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action:
+              - dynamodb:GetItem
+              - dynamodb:PutItem
+              - dynamodb:DeleteItem
+              - dynamodb:Query
+              - dynamodb:Scan
+            Resource:
+              - !GetAtt UsersTable.Arn
+              - !Sub "${UsersTable.Arn}/index/*"
+              - !GetAtt CodesTable.Arn
+              - !GetAtt QueueTable.Arn
+              - !GetAtt BotStateTable.Arn
+          - Effect: Allow
+            Action: ssm:GetParameters
+            Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/invite-chain-bot/prod/*"
+
+  WebhookFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-webhook"
+      Handler: webhook_entrypoint.handler
+      Timeout: 60
+      Policies: [!Ref DataPolicy]
+      LoggingConfig: {LogGroup: !Ref WebhookLogs}
+      FunctionUrlConfig: {AuthType: NONE}
+
+  ReminderFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-reminder"
+      Handler: cron_entrypoint.handler
+      Timeout: 300
+      Policies: [!Ref DataPolicy]
+      LoggingConfig: {LogGroup: !Ref ReminderLogs}
+      Events:
+        Daily:
+          Type: ScheduleV2
+          Properties:
+            Name: !Sub "${AWS::StackName}-daily"
+            ScheduleExpression: cron(0 14 * * ? *)
+            PermissionsBoundary: !Ref PermissionsBoundaryArn
+
+  SetupFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-setup"
+      Handler: setup_entrypoint.handler
+      Timeout: 60
+      Policies: [!Ref DataPolicy]
+      LoggingConfig: {LogGroup: !Ref SetupLogs}
+      Environment:
+        Variables:
+          WEBHOOK_URL: !GetAtt WebhookFunctionUrl.FunctionUrl
+
+  WebhookLogs:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-webhook"
+      RetentionInDays: 14
+
+  ReminderLogs:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-reminder"
+      RetentionInDays: 14
+
+  SetupLogs:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-setup"
+      RetentionInDays: 14
+
+Outputs:
+  WebhookUrl:
+    Value: !GetAtt WebhookFunctionUrl.FunctionUrl
+  SetupFunctionName:
+    Value: !Ref SetupFunction
